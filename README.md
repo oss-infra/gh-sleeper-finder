@@ -94,14 +94,11 @@ npm run type-check   # TypeScript check
 npm run clean        # Clean build files
 ```
 
-**Tech Stack:** TypeScript 5.3+, ES2022, Octokit, Commander.js, Chalk, Ora
-
 ## Notes
 
-- **API Rate Limit:** 60 requests/hour (unauthenticated), 5000 requests/hour (authenticated)
-- **Token Security:** Never commit `.env` file
-- **GitHub API:** Returns maximum 100 recent public events
+- API Rate Limit: 60 requests/hour (unauthenticated), 5000 requests/hour (authenticated)
+- GitHub API: Returns maximum 100 recent public events
 
 ## License
 
-This project is licensed under the [MIT License](./LICENSE), and provided by mingcheng<mingcheng@apache.org> from AntGroup OSPO department.
+This project is licensed under the [MIT License](./LICENSE), and provided by `mingcheng<mingcheng@apache.org>` from AntGroup OSPO department.

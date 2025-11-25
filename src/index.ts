@@ -6,6 +6,7 @@ import chalk from "chalk";
 import ora, { Ora } from "ora";
 import { InactiveUserChecker } from "./checker.js";
 import type { InactiveUserResult } from "./types.js";
+import { formatDateTime, formatTimeAgo } from "./utils.js";
 
 export { InactiveUserChecker } from "./checker.js";
 export { GitHubAPIClient } from "./api.js";
@@ -51,8 +52,6 @@ const handleError = (spinner: Ora, message: string, error: unknown): never => {
   process.exit(1);
 };
 
-const formatDate = (date: string | Date) => new Date(date).toLocaleDateString();
-
 const displayResult = (
   result: InactiveUserResult,
   threshold: number,
@@ -68,37 +67,43 @@ const displayResult = (
 
   console.log(
     chalk.bold(
-      `\n👤 User: ${chalk.cyan(user.login)}${
+      `\nUser: ${chalk.cyan(user.login)}${
         repo ? ` in ${chalk.yellow(repo)}` : ""
       }\n`
     )
   );
-  if (user.name) console.log(`  Name:       ${user.name}`);
-  console.log(`  Created:    ${formatDate(user.created_at)}`);
-  console.log(`  Repos:      ${user.public_repos}`);
-  console.log(`  Followers:  ${user.followers}`);
-  console.log(`  Following:  ${user.following}`);
+  if (user.name) {
+    console.log(`Name: ${user.name}`);
+  }
+  console.log(`Created: ${formatDateTime(user.created_at)}`);
+  console.log(`Repos: ${user.public_repos}`);
+  console.log(`Followers: ${user.followers}`);
+  console.log(`Following: ${user.following}`);
 
   if (repoActivity) {
-    console.log(chalk.bold(`\n  📦 Repository Activity:`));
-    console.log(`  Commits:    ${repoActivity.commitCount}`);
-    console.log(`  PRs:        ${repoActivity.prCount}`);
-    console.log(`  Issues:     ${repoActivity.issueCount}`);
+    console.log(chalk.bold(`\nRepository Activity:`));
+    console.log(`Commits: ${repoActivity.commitCount}`);
+    console.log(`Pull Requests: ${repoActivity.prCount}`);
+    console.log(`Issues: ${repoActivity.issueCount}`);
     if (repoActivity.lastCommitDate) {
-      console.log(`  Last Commit: ${formatDate(repoActivity.lastCommitDate)}`);
+      console.log(
+        `Last Commit: ${formatDateTime(repoActivity.lastCommitDate)}`
+      );
     }
     if (repoActivity.lastPRDate) {
-      console.log(`  Last PR:     ${formatDate(repoActivity.lastPRDate)}`);
+      console.log(
+        `Last Pull Request: ${formatDateTime(repoActivity.lastPRDate)}`
+      );
     }
     if (repoActivity.lastIssueDate) {
-      console.log(`  Last Issue:  ${formatDate(repoActivity.lastIssueDate)}`);
+      console.log(`Last Issue: ${formatDateTime(repoActivity.lastIssueDate)}`);
     }
   }
 
   console.log();
   if (lastActivityDate) {
-    console.log(`  Last Activity: ${formatDate(lastActivityDate)}`);
-    console.log(`  Days Since:    ${daysSinceLastActivity} days ago`);
+    console.log(`Last Activity: ${formatDateTime(lastActivityDate)}`);
+    console.log(`Days Since: ${daysSinceLastActivity} days ago`);
   } else {
     console.log(chalk.gray("  No recent activity found"));
   }
@@ -107,7 +112,7 @@ const displayResult = (
   console.log(
     isInactive
       ? chalk.red(
-          `❌ INACTIVE (>${threshold} days without activity${
+          `INACTIVE (>${threshold} days without activity${
             repoActivity &&
             repoActivity.commitCount === 0 &&
             repoActivity.prCount === 0 &&
@@ -116,7 +121,7 @@ const displayResult = (
               : ""
           })`
         )
-      : chalk.green(`✅ ACTIVE (activity within ${threshold} days)`)
+      : chalk.green(`ACTIVE (activity within ${threshold} days)`)
   );
   console.log();
 };
@@ -144,16 +149,24 @@ const displayBatchResults = (
   ) => {
     if (users.length === 0) return;
     console.log(color.bold(title));
-    users.forEach(({ user, daysSinceLastActivity }) => {
-      const days = daysSinceLastActivity ?? "N/A";
-      const activity =
-        days !== "N/A" ? `${days} days ago` : "No activity found";
-      console.log(
-        `  ${color(icon)} ${chalk.cyan(
-          user.login.padEnd(20)
-        )} - Last activity: ${activity}`
-      );
-    });
+    users
+      .sort(
+        (a, b) =>
+          (a.daysSinceLastActivity ?? 0) - (b.daysSinceLastActivity ?? 0)
+      )
+      .forEach(({ user, daysSinceLastActivity, lastActivityDate }) => {
+        const days = daysSinceLastActivity ?? "N/A";
+        const activity =
+          days !== "N/A" && lastActivityDate
+            ? `${formatTimeAgo(lastActivityDate)}`
+            : // ? `${days} days (${formatTimeAgo(lastActivityDate)})`
+              "No activity found";
+        console.log(
+          `  ${color(icon)} ${chalk.cyan(
+            user.login.padEnd(20)
+          )} - Last activity: ${activity}`
+        );
+      });
     console.log();
   };
 

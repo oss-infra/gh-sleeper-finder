@@ -1,0 +1,364 @@
+#!/usr/bin/env node
+
+import { Command } from "commander";
+import { config } from "dotenv";
+import chalk from "chalk";
+import ora, { Ora } from "ora";
+import { InactiveUserChecker } from "./checker.js";
+import type { InactiveUserResult } from "./types.js";
+
+export { InactiveUserChecker } from "./checker.js";
+export { GitHubAPIClient } from "./api.js";
+export { ActivityAnalyzer } from "./analyzer.js";
+export * from "./utils.js";
+export * from "./types.js";
+
+config();
+
+const DEFAULT_DAYS_THRESHOLD = 90;
+const DEFAULT_CONCURRENCY = 5;
+
+interface CommonOptions {
+  days?: string;
+  token?: string;
+  repo?: string;
+}
+
+interface BatchOptions extends CommonOptions {
+  concurrency?: string;
+}
+
+interface OrgOptions extends CommonOptions {
+  org?: string;
+  concurrency?: string;
+}
+
+const getToken = (options: CommonOptions): string => {
+  const token = options.token ?? process.env.GITHUB_TOKEN;
+  if (!token) {
+    console.error(chalk.red("Error: GitHub token is required!"));
+    console.error(chalk.yellow("Set GITHUB_TOKEN or use --token option"));
+    process.exit(1);
+  }
+  return token;
+};
+
+const handleError = (spinner: Ora, message: string, error: unknown): never => {
+  spinner.fail(chalk.red(message));
+  console.error(
+    chalk.red(error instanceof Error ? error.message : String(error))
+  );
+  process.exit(1);
+};
+
+const formatDate = (date: string | Date) => new Date(date).toLocaleDateString();
+
+const displayResult = (
+  result: InactiveUserResult,
+  threshold: number,
+  repo?: string
+): void => {
+  const {
+    user,
+    lastActivityDate,
+    daysSinceLastActivity,
+    isInactive,
+    repoActivity,
+  } = result;
+
+  console.log(
+    chalk.bold(
+      `\n👤 User: ${chalk.cyan(user.login)}${
+        repo ? ` in ${chalk.yellow(repo)}` : ""
+      }\n`
+    )
+  );
+  if (user.name) console.log(`  Name:       ${user.name}`);
+  console.log(`  Created:    ${formatDate(user.created_at)}`);
+  console.log(`  Repos:      ${user.public_repos}`);
+  console.log(`  Followers:  ${user.followers}`);
+  console.log(`  Following:  ${user.following}`);
+
+  if (repoActivity) {
+    console.log(chalk.bold(`\n  📦 Repository Activity:`));
+    console.log(`  Commits:    ${repoActivity.commitCount}`);
+    console.log(`  PRs:        ${repoActivity.prCount}`);
+    console.log(`  Issues:     ${repoActivity.issueCount}`);
+    if (repoActivity.lastCommitDate) {
+      console.log(`  Last Commit: ${formatDate(repoActivity.lastCommitDate)}`);
+    }
+    if (repoActivity.lastPRDate) {
+      console.log(`  Last PR:     ${formatDate(repoActivity.lastPRDate)}`);
+    }
+    if (repoActivity.lastIssueDate) {
+      console.log(`  Last Issue:  ${formatDate(repoActivity.lastIssueDate)}`);
+    }
+  }
+
+  console.log();
+  if (lastActivityDate) {
+    console.log(`  Last Activity: ${formatDate(lastActivityDate)}`);
+    console.log(`  Days Since:    ${daysSinceLastActivity} days ago`);
+  } else {
+    console.log(chalk.gray("  No recent activity found"));
+  }
+
+  console.log();
+  console.log(
+    isInactive
+      ? chalk.red(
+          `❌ INACTIVE (>${threshold} days without activity${
+            repoActivity &&
+            repoActivity.commitCount === 0 &&
+            repoActivity.prCount === 0 &&
+            repoActivity.issueCount === 0
+              ? " and no contributions"
+              : ""
+          })`
+        )
+      : chalk.green(`✅ ACTIVE (activity within ${threshold} days)`)
+  );
+  console.log();
+};
+
+const displayBatchResults = (
+  results: InactiveUserResult[],
+  threshold: number
+): void => {
+  const inactiveUsers = results.filter((r) => r.isInactive);
+  const activeUsers = results.filter((r) => !r.isInactive);
+
+  console.log(
+    chalk.bold(`\n📊 Batch Check Results (Threshold: ${threshold} days)\n`)
+  );
+  console.log(`Total Users:    ${results.length}`);
+  console.log(chalk.red(`Inactive Users: ${inactiveUsers.length}`));
+  console.log(chalk.green(`Active Users:   ${activeUsers.length}`));
+  console.log();
+
+  const displayUserList = (
+    users: InactiveUserResult[],
+    icon: string,
+    color: typeof chalk.red | typeof chalk.green,
+    title: string
+  ) => {
+    if (users.length === 0) return;
+    console.log(color.bold(title));
+    users.forEach(({ user, daysSinceLastActivity }) => {
+      const days = daysSinceLastActivity ?? "N/A";
+      const activity =
+        days !== "N/A" ? `${days} days ago` : "No activity found";
+      console.log(
+        `  ${color(icon)} ${chalk.cyan(
+          user.login.padEnd(20)
+        )} - Last activity: ${activity}`
+      );
+    });
+    console.log();
+  };
+
+  displayUserList(inactiveUsers, "❌", chalk.red, "Inactive Users:");
+  displayUserList(activeUsers, "✅", chalk.green, "Active Users:");
+};
+
+const program = new Command()
+  .name("gh-sleeper-finder")
+  .description("Find inactive GitHub users")
+  .version("1.0.0");
+
+program
+  .command("check")
+  .description("Check if a GitHub user is inactive")
+  .argument("<username>", "GitHub username to check")
+  .option(
+    "-d, --days <number>",
+    "Days of inactivity threshold",
+    String(DEFAULT_DAYS_THRESHOLD)
+  )
+  .option(
+    "-r, --repo <repository>",
+    "Check activity in specific repo (format: owner/repo)"
+  )
+  .option("-t, --token <token>", "GitHub personal access token")
+  .action(async (username: string, options: CommonOptions) => {
+    const token = getToken(options);
+    const daysThreshold = parseInt(
+      options.days ?? String(DEFAULT_DAYS_THRESHOLD),
+      10
+    );
+    const message = options.repo
+      ? `Checking user ${chalk.cyan(username)} in ${chalk.yellow(
+          options.repo
+        )}...`
+      : `Checking user ${chalk.cyan(username)}...`;
+    const spinner = ora(message).start();
+
+    try {
+      const checker = new InactiveUserChecker(token);
+      const result = await checker.checkUser({
+        username,
+        daysThreshold,
+        repo: options.repo,
+      });
+      spinner.stop();
+      displayResult(result, daysThreshold, options.repo);
+    } catch (error) {
+      handleError(spinner, "Failed to check user", error);
+    }
+  });
+
+program
+  .command("batch")
+  .description("Check multiple GitHub users")
+  .argument("<usernames...>", "GitHub usernames to check (space-separated)")
+  .option(
+    "-d, --days <number>",
+    "Days of inactivity threshold",
+    String(DEFAULT_DAYS_THRESHOLD)
+  )
+  .option(
+    "-c, --concurrency <number>",
+    "Concurrent requests",
+    String(DEFAULT_CONCURRENCY)
+  )
+  .option(
+    "-r, --repo <repository>",
+    "Check activity in specific repo (format: owner/repo)"
+  )
+  .option("-t, --token <token>", "GitHub personal access token")
+  .action(async (usernames: string[], options: BatchOptions) => {
+    const token = getToken(options);
+    const daysThreshold = parseInt(
+      options.days ?? String(DEFAULT_DAYS_THRESHOLD),
+      10
+    );
+    const concurrency = parseInt(
+      options.concurrency ?? String(DEFAULT_CONCURRENCY),
+      10
+    );
+    const message = options.repo
+      ? `Checking ${usernames.length} users in ${chalk.yellow(options.repo)}...`
+      : `Checking ${usernames.length} users...`;
+    const spinner = ora(message).start();
+
+    try {
+      const checker = new InactiveUserChecker(token);
+      const results = await checker.checkUsers({
+        usernames,
+        daysThreshold,
+        concurrency,
+        repo: options.repo,
+      });
+      spinner.stop();
+      displayBatchResults(results, daysThreshold);
+    } catch (error) {
+      handleError(spinner, "Failed to check users", error);
+    }
+  });
+
+program
+  .command("rate-limit")
+  .description("Check GitHub API rate limit status")
+  .option("-t, --token <token>", "GitHub personal access token")
+  .action(async (options: CommonOptions) => {
+    const token = getToken(options);
+
+    try {
+      const checker = new InactiveUserChecker(token);
+      const { limit, remaining, reset } = await checker.getRateLimit();
+
+      console.log(chalk.bold("\n📊 GitHub API Rate Limit Status:\n"));
+      console.log(`  Limit:     ${chalk.cyan(limit)}`);
+      console.log(`  Remaining: ${chalk.green(remaining)}`);
+      console.log(`  Resets at: ${chalk.yellow(reset.toLocaleString())}`);
+      console.log();
+    } catch (error) {
+      console.error(chalk.red("Failed to check rate limit"));
+      console.error(
+        chalk.red(error instanceof Error ? error.message : String(error))
+      );
+      process.exit(1);
+    }
+  });
+
+program
+  .command("org")
+  .description("Check all members of a GitHub organization")
+  .argument("<org>", "Organization name")
+  .option(
+    "-d, --days <number>",
+    "Days of inactivity threshold",
+    String(DEFAULT_DAYS_THRESHOLD)
+  )
+  .option(
+    "-c, --concurrency <number>",
+    "Concurrent requests",
+    String(DEFAULT_CONCURRENCY)
+  )
+  .option(
+    "-r, --repo <repository>",
+    "Check activity in specific repo (format: owner/repo)"
+  )
+  .option(
+    "--repos <repositories>",
+    "Check activity in multiple repos (comma-separated, format: owner/repo,owner/repo)"
+  )
+  .option("-t, --token <token>", "GitHub personal access token")
+  .action(async (org: string, options: OrgOptions & { repos?: string }) => {
+    const token = getToken(options);
+    const daysThreshold = parseInt(
+      options.days ?? String(DEFAULT_DAYS_THRESHOLD),
+      10
+    );
+    const concurrency = parseInt(
+      options.concurrency ?? String(DEFAULT_CONCURRENCY),
+      10
+    );
+
+    const repos = options.repos?.split(",").map((r) => r.trim());
+
+    let message: string;
+    if (repos && repos.length > 0) {
+      message = `Fetching members from ${chalk.cyan(
+        org
+      )} and checking activity in ${chalk.yellow(
+        repos.length
+      )} repositories...`;
+    } else if (options.repo) {
+      message = `Fetching members from ${chalk.cyan(
+        org
+      )} and checking activity in ${chalk.yellow(options.repo)}...`;
+    } else {
+      message = `Fetching members from ${chalk.cyan(
+        org
+      )} and checking their activity...`;
+    }
+    const spinner = ora(message).start();
+
+    try {
+      const checker = new InactiveUserChecker(token);
+
+      const results = await checker.checkOrgMembers({
+        org,
+        daysThreshold,
+        concurrency,
+        repo: options.repo,
+        repos,
+      });
+
+      spinner.stop();
+      displayBatchResults(results, daysThreshold);
+
+      console.log(chalk.gray(`Organization: ${org}`));
+      if (repos && repos.length > 0) {
+        console.log(chalk.gray(`Repositories: ${repos.join(", ")}`));
+      } else if (options.repo) {
+        console.log(chalk.gray(`Repository: ${options.repo}`));
+      }
+      console.log();
+    } catch (error) {
+      handleError(spinner, "Failed to check organization members", error);
+    }
+  });
+
+program.parse();

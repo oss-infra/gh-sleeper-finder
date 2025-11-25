@@ -74,13 +74,16 @@ export class InactiveUserChecker {
   ): Promise<InactiveUserResult[]> {
     const {
       org,
+      team,
       repo,
       repos,
       daysThreshold = this.defaultDaysThreshold,
       concurrency = 5,
     } = options;
 
-    const members = await this.apiClient.fetchOrgMembers(org);
+    const members = team
+      ? await this.apiClient.fetchTeamMembers(org, team)
+      : await this.apiClient.fetchOrgMembers(org);
 
     if (repos && repos.length > 0) {
       return this.checkUsersInMultipleRepos(

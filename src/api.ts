@@ -17,6 +17,10 @@ export class GitHubAPIClient {
       username,
     });
 
+    return this.mapToGitHubUser(data);
+  }
+
+  private mapToGitHubUser(data: any): GitHubUser {
     return {
       login: data.login,
       id: data.id,
@@ -28,6 +32,19 @@ export class GitHubAPIClient {
       followers: data.followers,
       following: data.following,
     };
+  }
+
+  private async fetchDetailedUsers(
+    userLogins: { login: string }[]
+  ): Promise<GitHubUser[]> {
+    return Promise.all(
+      userLogins.map(async (user) => {
+        const { data } = await this.octokit.users.getByUsername({
+          username: user.login,
+        });
+        return this.mapToGitHubUser(data);
+      })
+    );
   }
 
   async fetchUserEvents(
@@ -52,51 +69,68 @@ export class GitHubAPIClient {
   }
 
   async fetchOrgMembers(org: string): Promise<GitHubUser[]> {
+    return this.paginatedFetch(async (page, perPage) => {
+      const { data } = await this.octokit.orgs.listMembers({
+        org,
+        per_page: perPage,
+        page,
+      });
+      return data;
+    });
+  }
+
+  async fetchTeamMembers(org: string, teamSlug: string): Promise<GitHubUser[]> {
+    try {
+      return await this.paginatedFetch(async (page, perPage) => {
+        const { data } = await this.octokit.teams.listMembersInOrg({
+          org,
+          team_slug: teamSlug,
+          per_page: perPage,
+          page,
+        });
+        return data;
+      });
+    } catch (error: any) {
+      // Provide more helpful error messages
+      if (error.status === 404) {
+        throw new Error(
+          `Team '${teamSlug}' not found in organization '${org}'. ` +
+            `Please verify the team slug is correct. Note: You must be a member of the organization to access team information.`
+        );
+      } else if (error.status === 403) {
+        throw new Error(
+          `Access denied to team '${teamSlug}' in organization '${org}'. ` +
+            `Your token needs 'read:org' scope and you must be a member of the organization.`
+        );
+      }
+
+      // Re-throw with better context
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`Failed to fetch team members: ${message}`);
+    }
+  }
+
+  private async paginatedFetch(
+    fetchPage: (page: number, perPage: number) => Promise<{ login: string }[]>
+  ): Promise<GitHubUser[]> {
     const members: GitHubUser[] = [];
     let page = 1;
     const perPage = 100;
 
     while (true) {
-      try {
-        const { data } = await this.octokit.orgs.listMembers({
-          org,
-          per_page: perPage,
-          page,
-        });
+      const data = await fetchPage(page, perPage);
 
-        if (data.length === 0) break;
+      if (data.length === 0) break;
 
-        // Fetch detailed user information for each member
-        const memberDetails = await Promise.all(
-          data.map(async (member) => {
-            const { data: user } = await this.octokit.users.getByUsername({
-              username: member.login,
-            });
-            return {
-              login: user.login,
-              id: user.id,
-              name: user.name,
-              email: user.email,
-              created_at: user.created_at,
-              updated_at: user.updated_at,
-              public_repos: user.public_repos,
-              followers: user.followers,
-              following: user.following,
-            };
-          })
-        );
+      // Fetch detailed user information for each member
+      const memberDetails = await this.fetchDetailedUsers(data);
+      members.push(...memberDetails);
 
-        members.push(...memberDetails);
+      if (data.length < perPage) break;
+      page++;
 
-        if (data.length < perPage) break;
-        page++;
-
-        // Add delay to avoid rate limiting
-        await delay(1000);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        throw new Error(`Failed to fetch organization members: ${message}`);
-      }
+      // Add delay to avoid rate limiting
+      await delay(1000);
     }
 
     return members;

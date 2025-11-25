@@ -283,7 +283,7 @@ program
 
 program
   .command("org")
-  .description("Check all members of a GitHub organization")
+  .description("Check all members of a GitHub organization or team")
   .argument("<org>", "Organization name")
   .option(
     "-d, --days <number>",
@@ -296,6 +296,10 @@ program
     String(DEFAULT_CONCURRENCY)
   )
   .option(
+    "--team <team>",
+    "Team slug to check members from (e.g., 'developers')"
+  )
+  .option(
     "-r, --repo <repository>",
     "Check activity in specific repo (format: owner/repo)"
   )
@@ -304,61 +308,70 @@ program
     "Check activity in multiple repos (comma-separated, format: owner/repo,owner/repo)"
   )
   .option("-t, --token <token>", "GitHub personal access token")
-  .action(async (org: string, options: OrgOptions & { repos?: string }) => {
-    const token = getToken(options);
-    const daysThreshold = parseInt(
-      options.days ?? String(DEFAULT_DAYS_THRESHOLD),
-      10
-    );
-    const concurrency = parseInt(
-      options.concurrency ?? String(DEFAULT_CONCURRENCY),
-      10
-    );
+  .action(
+    async (
+      org: string,
+      options: OrgOptions & { repos?: string; team?: string }
+    ) => {
+      const token = getToken(options);
+      const daysThreshold = parseInt(
+        options.days ?? String(DEFAULT_DAYS_THRESHOLD),
+        10
+      );
+      const concurrency = parseInt(
+        options.concurrency ?? String(DEFAULT_CONCURRENCY),
+        10
+      );
 
-    const repos = options.repos?.split(",").map((r) => r.trim());
+      const repos = options.repos?.split(",").map((r) => r.trim());
 
-    let message: string;
-    if (repos && repos.length > 0) {
-      message = `Fetching members from ${chalk.cyan(
-        org
-      )} and checking activity in ${chalk.yellow(
-        repos.length
-      )} repositories...`;
-    } else if (options.repo) {
-      message = `Fetching members from ${chalk.cyan(
-        org
-      )} and checking activity in ${chalk.yellow(options.repo)}...`;
-    } else {
-      message = `Fetching members from ${chalk.cyan(
-        org
-      )} and checking their activity...`;
-    }
-    const spinner = ora(message).start();
+      let message: string;
+      const targetText = options.team
+        ? `team ${chalk.magenta(options.team)} in ${chalk.cyan(org)}`
+        : `organization ${chalk.cyan(org)}`;
 
-    try {
-      const checker = new InactiveUserChecker(token);
-
-      const results = await checker.checkOrgMembers({
-        org,
-        daysThreshold,
-        concurrency,
-        repo: options.repo,
-        repos,
-      });
-
-      spinner.stop();
-      displayBatchResults(results, daysThreshold);
-
-      console.log(chalk.gray(`Organization: ${org}`));
       if (repos && repos.length > 0) {
-        console.log(chalk.gray(`Repositories: ${repos.join(", ")}`));
+        message = `Fetching members from ${targetText} and checking activity in ${chalk.yellow(
+          repos.length
+        )} repositories...`;
       } else if (options.repo) {
-        console.log(chalk.gray(`Repository: ${options.repo}`));
+        message = `Fetching members from ${targetText} and checking activity in ${chalk.yellow(
+          options.repo
+        )}...`;
+      } else {
+        message = `Fetching members from ${targetText} and checking their activity...`;
       }
-      console.log();
-    } catch (error) {
-      handleError(spinner, "Failed to check organization members", error);
+      const spinner = ora(message).start();
+
+      try {
+        const checker = new InactiveUserChecker(token);
+
+        const results = await checker.checkOrgMembers({
+          org,
+          team: options.team,
+          daysThreshold,
+          concurrency,
+          repo: options.repo,
+          repos,
+        });
+
+        spinner.stop();
+        displayBatchResults(results, daysThreshold);
+
+        console.log(chalk.gray(`Organization: ${org}`));
+        if (options.team) {
+          console.log(chalk.gray(`Team: ${options.team}`));
+        }
+        if (repos && repos.length > 0) {
+          console.log(chalk.gray(`Repositories: ${repos.join(", ")}`));
+        } else if (options.repo) {
+          console.log(chalk.gray(`Repository: ${options.repo}`));
+        }
+        console.log();
+      } catch (error) {
+        handleError(spinner, "Failed to check organization members", error);
+      }
     }
-  });
+  );
 
 program.parse();

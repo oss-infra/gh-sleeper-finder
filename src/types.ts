@@ -53,6 +53,7 @@ export interface BatchCheckOptions {
 
 export interface OrgCheckOptions {
   org: string;
+  team?: string;
   repo?: string;
   repos?: string[];
   daysThreshold?: number;

@@ -111,8 +111,10 @@ export class InactiveUserChecker {
     validateNonNegativeInteger(daysThreshold, "Days threshold");
     validatePositiveInteger(concurrency, "Concurrency");
 
-    if (repos) {
+    if (repos && repos.length > 0) {
       repos.forEach(parseRepository);
+    } else if (repo) {
+      parseRepository(repo);
     }
 
     const members = team

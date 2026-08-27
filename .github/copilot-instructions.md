@@ -31,7 +31,7 @@ The request path crosses four layers:
 There are three activity modes:
 
 - Global checks inspect up to 100 recent public user events and use the first event as the latest activity.
-- Single-repository checks combine commits authored by the user, pull requests filtered by login, and non-PR issues created by the user.
+- Single-repository checks combine commits and pull requests authored by the user, non-PR issues created by the user, and PR reviews submitted by the user with the `APPROVED` state.
 - Multi-repository organization checks inspect repositories sequentially for each user and consider activity in any requested repository sufficient; the final date is the newest date across all repositories.
 
 Organization and team listings are paginated, then each member is hydrated with a separate user-detail request. User batches run in fixed-size concurrent chunks via `Promise.allSettled`, pause one second between chunks, log individual failures, and return only successful results. API-call count and rate-limit impact therefore matter when changing batch, organization, or repository analysis.
@@ -42,8 +42,8 @@ Organization and team listings are paginated, then each member is hydrated with 
 - Shared GitHub/result shapes belong in `src/types.ts`; date comparison and display helpers belong in `src/utils.ts`.
 - Repository inputs use `owner/repo`; `--repos` is a comma-separated list parsed by the CLI.
 - The inactivity boundary is strict: activity is inactive when `daysSinceLastActivity > daysThreshold`, not when equal. No global events, no repository contributions, or no multi-repository activity also means inactive.
-- Repository activity stores counts and separate last commit, PR, and issue dates, then derives `lastActivityDate` with `getMostRecentDate()`. Preserve all of these fields when extending result handling.
+- Repository activity stores counts and separate last commit, PR, issue, and approval dates, then derives `lastActivityDate` with `getMostRecentDate()`. Preserve all of these fields when extending result handling.
 - Org `--repos` mode takes precedence over the singular `--repo` mode in `checkOrgMembers()`.
-- Public events and repository activity requests use a maximum page size of 100 but are not paginated. Do not describe their counts as complete history.
-- The API wrapper currently represents commit, pull-request, and issue request failures as empty activity arrays, while user/org/team failures propagate (team failures add 403/404 context). Be aware that an empty repository result can mean either no contribution or a failed request.
+- Public events and repository activity requests use a maximum page size of 100 but are not paginated. Pull requests are searched by repository and author, and approvals are collected from up to 100 reviewed pull requests. Do not describe their counts as complete history.
+- Repository activity request failures propagate so they cannot be mistaken for zero contributions. An empty Git repository's 409 response is represented as zero commits; user, organization, and team failures also propagate (team failures add 403/404 context).
 - Keep terminal text and options synchronized with the usage examples in `README.md`; the CLI uses Chalk and Ora and exits with status 1 for top-level command failures.

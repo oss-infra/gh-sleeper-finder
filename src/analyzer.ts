@@ -48,10 +48,12 @@ export class ActivityAnalyzer {
       lastCommitDate: null,
       lastPRDate: null,
       lastIssueDate: null,
+      lastApprovalDate: null,
       lastActivityDate: null,
       commitCount: 0,
       prCount: 0,
       issueCount: 0,
+      approvalCount: 0,
     };
 
     const commits = await this.apiClient.fetchRepoCommits(
@@ -64,11 +66,14 @@ export class ActivityAnalyzer {
       activity.lastCommitDate = new Date(commits[0].commit.author.date);
     }
 
-    const prs = await this.apiClient.fetchRepoPullRequests(owner, repo);
-    const userPRs = prs.filter((pr) => pr.user?.login === username);
-    activity.prCount = userPRs.length;
-    if (userPRs.length > 0 && userPRs[0].created_at) {
-      activity.lastPRDate = new Date(userPRs[0].created_at);
+    const prs = await this.apiClient.fetchRepoPullRequests(
+      owner,
+      repo,
+      username,
+    );
+    activity.prCount = prs.length;
+    if (prs.length > 0 && prs[0].created_at) {
+      activity.lastPRDate = new Date(prs[0].created_at);
     }
 
     const issues = await this.apiClient.fetchRepoIssues(owner, repo, username);
@@ -78,10 +83,21 @@ export class ActivityAnalyzer {
       activity.lastIssueDate = new Date(actualIssues[0].created_at);
     }
 
+    const approvals = await this.apiClient.fetchRepoApprovals(
+      owner,
+      repo,
+      username,
+    );
+    activity.approvalCount = approvals.length;
+    activity.lastApprovalDate = getMostRecentDate(
+      approvals.map((approval) => new Date(approval.submittedAt)),
+    );
+
     activity.lastActivityDate = getMostRecentDate([
       activity.lastCommitDate,
       activity.lastPRDate,
       activity.lastIssueDate,
+      activity.lastApprovalDate,
     ]);
 
     return activity;
@@ -107,7 +123,8 @@ export class ActivityAnalyzer {
     const hasNoContributions =
       repoActivity.commitCount === 0 &&
       repoActivity.prCount === 0 &&
-      repoActivity.issueCount === 0;
+      repoActivity.issueCount === 0 &&
+      repoActivity.approvalCount === 0;
 
     const isInactive =
       daysSinceLastActivity === null ||
@@ -158,7 +175,8 @@ export class ActivityAnalyzer {
         if (
           activity.commitCount > 0 ||
           activity.prCount > 0 ||
-          activity.issueCount > 0
+          activity.issueCount > 0 ||
+          activity.approvalCount > 0
         ) {
           hasAnyActivity = true;
         }

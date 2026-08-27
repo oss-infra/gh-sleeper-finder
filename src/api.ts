@@ -2,6 +2,19 @@ import { Octokit } from "@octokit/rest";
 import type { GitHubUser, GitHubEvent } from "./types.js";
 import { delay } from "./utils.js";
 
+interface ApprovalSearchResponse {
+  search: {
+    nodes: Array<{
+      reviews: {
+        nodes: Array<{
+          author: { login: string } | null;
+          submittedAt: string | null;
+        }>;
+      };
+    }>;
+  };
+}
+
 export class GitHubAPIClient {
   private readonly octokit: Octokit;
 
@@ -150,27 +163,38 @@ export class GitHubAPIClient {
         per_page: perPage,
       });
       return data;
-    } catch (error) {
-      return [];
+    } catch (error: any) {
+      if (error.status === 409) {
+        return [];
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `Failed to fetch commits for ${author} in ${owner}/${repo}: ${message}`
+      );
     }
   }
 
   async fetchRepoPullRequests(
     owner: string,
     repo: string,
+    author: string,
     state: "all" | "open" | "closed" = "all",
     perPage = 100
   ) {
     try {
-      const { data } = await this.octokit.pulls.list({
-        owner,
-        repo,
-        state,
+      const stateQualifier = state === "all" ? "" : ` state:${state}`;
+      const { data } = await this.octokit.request("GET /search/issues", {
+        q: `repo:${owner}/${repo} is:pr author:${author}${stateQualifier}`,
+        sort: "created",
+        order: "desc",
         per_page: perPage,
       });
-      return data;
+      return data.items;
     } catch (error) {
-      return [];
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `Failed to fetch pull requests for ${author} in ${owner}/${repo}: ${message}`
+      );
     }
   }
 
@@ -191,7 +215,55 @@ export class GitHubAPIClient {
       });
       return data;
     } catch (error) {
-      return [];
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `Failed to fetch issues for ${creator} in ${owner}/${repo}: ${message}`
+      );
+    }
+  }
+
+  async fetchRepoApprovals(
+    owner: string,
+    repo: string,
+    reviewer: string,
+    perPage = 100
+  ): Promise<Array<{ submittedAt: string }>> {
+    try {
+      const data = await this.octokit.graphql<ApprovalSearchResponse>(
+        `query ($searchQuery: String!, $first: Int!) {
+          search(type: ISSUE, query: $searchQuery, first: $first) {
+            nodes {
+              ... on PullRequest {
+                reviews(first: 100, states: APPROVED) {
+                  nodes {
+                    author { login }
+                    submittedAt
+                  }
+                }
+              }
+            }
+          }
+        }`,
+        {
+          searchQuery: `repo:${owner}/${repo} is:pr reviewed-by:${reviewer} sort:updated-desc`,
+          first: perPage,
+        }
+      );
+
+      return data.search.nodes.flatMap((pullRequest) =>
+        pullRequest.reviews.nodes
+          .filter(
+            (review) =>
+              review.submittedAt !== null &&
+              review.author?.login.toLowerCase() === reviewer.toLowerCase()
+          )
+          .map((review) => ({ submittedAt: review.submittedAt! }))
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `Failed to fetch approvals for ${reviewer} in ${owner}/${repo}: ${message}`
+      );
     }
   }
 

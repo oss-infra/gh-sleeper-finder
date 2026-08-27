@@ -23,10 +23,12 @@ export interface RepoActivity {
   lastCommitDate: Date | null;
   lastPRDate: Date | null;
   lastIssueDate: Date | null;
+  lastApprovalDate: Date | null;
   lastActivityDate: Date | null;
   commitCount: number;
   prCount: number;
   issueCount: number;
+  approvalCount: number;
 }
 
 export interface InactiveUserResult {

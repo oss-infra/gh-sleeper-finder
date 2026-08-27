@@ -9,6 +9,27 @@ import { GitHubAPIClient } from "./api.js";
 import { ActivityAnalyzer } from "./analyzer.js";
 import { delay } from "./utils.js";
 
+const parseRepository = (repo: string): [owner: string, name: string] => {
+  const parts = repo.split("/");
+  if (parts.length !== 2 || parts.some((part) => part.length === 0)) {
+    throw new Error("Invalid repository format. Use 'owner/repo'");
+  }
+
+  return [parts[0], parts[1]];
+};
+
+const validateNonNegativeInteger = (value: number, name: string): void => {
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`${name} must be a non-negative integer`);
+  }
+};
+
+const validatePositiveInteger = (value: number, name: string): void => {
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    throw new Error(`${name} must be a positive integer`);
+  }
+};
+
 export class InactiveUserChecker {
   private readonly apiClient: GitHubAPIClient;
   private readonly analyzer: ActivityAnalyzer;
@@ -26,19 +47,18 @@ export class InactiveUserChecker {
       repo,
     } = options;
 
+    validateNonNegativeInteger(daysThreshold, "Days threshold");
+
+    const repository = repo ? parseRepository(repo) : undefined;
     const user = await this.apiClient.fetchUser(username);
 
-    if (repo) {
-      const [owner, repoName] = repo.split("/");
-      if (!owner || !repoName) {
-        throw new Error("Invalid repository format. Use 'owner/repo'");
-      }
-
+    if (repository) {
+      const [owner, repoName] = repository;
       const result = await this.analyzer.checkRepoActivity(
         user,
         owner,
         repoName,
-        daysThreshold
+        daysThreshold,
       );
 
       return {
@@ -62,6 +82,13 @@ export class InactiveUserChecker {
       repo,
     } = options;
 
+    validateNonNegativeInteger(daysThreshold, "Days threshold");
+    validatePositiveInteger(concurrency, "Concurrency");
+
+    if (repo) {
+      parseRepository(repo);
+    }
+
     return this.processBatch(
       usernames,
       async (username) => this.checkUser({ username, daysThreshold, repo }),
@@ -80,6 +107,15 @@ export class InactiveUserChecker {
       daysThreshold = this.defaultDaysThreshold,
       concurrency = 5,
     } = options;
+
+    validateNonNegativeInteger(daysThreshold, "Days threshold");
+    validatePositiveInteger(concurrency, "Concurrency");
+
+    if (repos && repos.length > 0) {
+      repos.forEach(parseRepository);
+    } else if (repo) {
+      parseRepository(repo);
+    }
 
     const members = team
       ? await this.apiClient.fetchTeamMembers(org, team)
